@@ -1,0 +1,16 @@
+# Ignorar arquivos temporários do Python
+__pycache__/
+*.py[cod]
+venv/
+
+# Ignorar dependências do Node (caso você tenha instalado localmente)
+node_modules/
+frontend/node_modules/
+
+# Ignorar arquivos de sistema
+.DS_Store
+Thumbs.db
+
+# Ignorar banco de dados local (se houver arquivo)
+*.db
+*.sqlite3
