@@ -1,5 +1,6 @@
 import os
 import yfinance as yf
+import requests
 from flask import Flask, jsonify, request
 from flask_sqlalchemy import SQLAlchemy
 from flask_cors import CORS
@@ -31,86 +32,94 @@ class Asset(db.Model):
     quantity = db.Column(db.Integer, default=1)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
 
-# --- CLASSIFICAÇÃO DETALHADA ---
+# --- CLASSIFICAÇÃO MANUAL ---
 CATEGORIAS_BR = {
-    # --- PAPEL (CRIs) ---
+    # PAPEL
     "MXRF11": "Papel", "CPTS11": "Papel", "KNCR11": "Papel", "IRDM11": "Papel",
     "RECR11": "Papel", "VGHF11": "Papel", "VGIR11": "Papel", "CVBI11": "Papel",
     "MCCI11": "Papel", "KNIP11": "Papel", "HGCR11": "Papel", "RBRR11": "Papel",
     "KNSC11": "Papel", "RBRY11": "Papel", "HABT11": "Papel", "VCRI11": "Papel",
-    "PORD11": "Papel", "URPR11": "Papel (High Yield)", "DEVA11": "Papel (High Yield)",
-    "HCTR11": "Papel (High Yield)", "VSLH11": "Papel (High Yield)", "TORD11": "Papel (High Yield)",
-
-    # --- TIJOLO (Logística) ---
+    "PORD11": "Papel", "URPR11": "Papel", "DEVA11": "Papel", "HCTR11": "Papel",
+    
+    # TIJOLO (Logística)
     "HGLG11": "Logística", "BTLG11": "Logística", "XPLG11": "Logística",
     "VILG11": "Logística", "BRCO11": "Logística", "LVBI11": "Logística",
     "GGRC11": "Logística", "RBRL11": "Logística", "GALG11": "Logística",
-    "BMLC11": "Logística", "TRBL11": "Logística", "ALZR11": "Logística/Híbrido",
-
-    # --- TIJOLO (Shopping) ---
+    
+    # TIJOLO (Shopping)
     "XPML11": "Shopping", "VISC11": "Shopping", "HGBS11": "Shopping",
-    "MALL11": "Shopping", "HSML11": "Shopping", "CPSH11": "Shopping",
-    "GSFI11": "Shopping",
+    "MALL11": "Shopping", "HSML11": "Shopping", "GSFI11": "Shopping",
 
-    # --- TIJOLO (Lajes Corporativas) ---
-    "PVBI11": "Lajes Corporativas", "HGRE11": "Lajes Corporativas",
-    "JSRE11": "Lajes Corporativas", "BRCR11": "Lajes Corporativas",
-    "RCRB11": "Lajes Corporativas", "TEPP11": "Lajes Corporativas",
-    "VINO11": "Lajes Corporativas", "RECT11": "Lajes Corporativas",
-    "KNRI11": "Híbrido (Lajes/Log)", # KNRI é famoso por ter os dois
-
-    # --- TIJOLO (Renda Urbana / Varejo) ---
+    # TIJOLO (Outros)
+    "KNRI11": "Híbrido", "HGRE11": "Lajes Corporativas", "PVBI11": "Lajes Corporativas",
+    "JSRE11": "Lajes Corporativas", "BRCR11": "Lajes Corporativas", "ALZR11": "Híbrido",
     "HGRU11": "Renda Urbana", "TRXF11": "Renda Urbana", "RBVA11": "Renda Urbana",
-    "MAXR11": "Renda Urbana", 
 
-    # --- FUNDO DE FUNDOS (FoF) ---
-    "BCFF11": "FoF", "KFOF11": "FoF", "SNFF11": "FoF",
-    "CPFF11": "FoF", "RBRF11": "FoF", "XPSF11": "FoF",
-    "MGFF11": "FoF", "HFOF11": "FoF",
-
-    # --- FIAGRO (Agronegócio) ---
-    "VGIA11": "Fiagro", "KNCA11": "Fiagro", "SNAG11": "Fiagro",
-    "RURA11": "Fiagro", "FGAA11": "Fiagro", "XPCA11": "Fiagro",
-    "RZAG11": "Fiagro", "CPTR11": "Fiagro", "EGAF11": "Fiagro",
-
-    # --- OUTROS/HÍBRIDOS ---
-    "TGAR11": "Desenvolvimento", "RBRP11": "Híbrido", "MFII11": "Desenvolvimento",
-    "HAAK11": "Híbrido", "OUJP11": "Papel"
+    # FoF e Fiagro
+    "BCFF11": "FoF", "KFOF11": "FoF", "SNFF11": "FoF", "CPFF11": "FoF",
+    "VGIA11": "Fiagro", "KNCA11": "Fiagro", "SNAG11": "Fiagro", "RURA11": "Fiagro",
+    "FGAA11": "Fiagro", "XPCA11": "Fiagro", "RZAG11": "Fiagro"
 }
 
 MERCADO_FIIS = [
     {"ticker": "MXRF11", "nome": "Maxi Renda", "setor": "Papel"},
     {"ticker": "HGLG11", "nome": "CSHG Logística", "setor": "Logística"},
-    {"ticker": "XPML11", "nome": "XP Malls", "setor": "Shopping"},
     {"ticker": "KNRI11", "nome": "Kinea Renda", "setor": "Híbrido"},
-    {"ticker": "PVBI11", "nome": "VBI Prime", "setor": "Lajes Corporativas"},
-    {"ticker": "HGRU11", "nome": "CSHG Renda Urbana", "setor": "Renda Urbana"},
-    {"ticker": "VGIA11", "nome": "Valora Fiagro", "setor": "Fiagro"},
+    {"ticker": "XPML11", "nome": "XP Malls", "setor": "Shopping"},
+    {"ticker": "VISC11", "nome": "Vinci Shopping", "setor": "Shopping"},
+    {"ticker": "VGHF11", "nome": "Valora Hedge", "setor": "Papel"},
     {"ticker": "BCFF11", "nome": "BTG Fundo de Fundos", "setor": "FoF"},
-    {"ticker": "TGAR11", "nome": "TG Ativo Real", "setor": "Desenvolvimento"},
-    {"ticker": "BTLG11", "nome": "BTG Logística", "setor": "Logística"}
+    {"ticker": "VGIA11", "nome": "Valora Fiagro", "setor": "Fiagro"},
+    {"ticker": "BTLG11", "nome": "BTG Logística", "setor": "Logística"},
+    {"ticker": "HGRU11", "nome": "CSHG Renda Urbana", "setor": "Renda Urbana"}
 ]
 
-# --- FUNÇÃO DE DADOS ---
+# --- BUSCA INTELIGENTE MELHORADA ---
+def buscar_ticker_correto(termo):
+    """ Busca na API do Yahoo filtrando por Brasil e FIIs """
+    try:
+        # Adicionamos region=BR para evitar empresas gringas
+        url = f"https://query2.finance.yahoo.com/v1/finance/search?q={termo}&quotesCount=10&newsCount=0&region=BR&lang=pt-BR"
+        headers = {'User-Agent': 'Mozilla/5.0'}
+        r = requests.get(url, headers=headers, timeout=2)
+        data = r.json()
+        
+        candidates = data.get('quotes', [])
+        
+        if candidates:
+            # 1. Prioridade MAXIMA: Tickers que terminam em 11.SA (FIIs)
+            for item in candidates:
+                symbol = item.get('symbol', '')
+                if symbol.endswith('11.SA'):
+                    return symbol.replace('.SA', '')
+            
+            # 2. Prioridade Média: Qualquer coisa .SA
+            for item in candidates:
+                symbol = item.get('symbol', '')
+                if symbol.endswith('.SA'):
+                    return symbol.replace('.SA', '')
+                    
+    except Exception as e:
+        print(f"Erro na busca inteligente: {e}")
+    
+    return None
+
 def obter_dados_fii(ticker):
     try:
         ativo = yf.Ticker(f"{ticker}.SA")
-        preco_atual = ativo.fast_info.last_price
         
+        preco_atual = ativo.fast_info.last_price
         if not preco_atual:
              history = ativo.history(period="1d")
              if not history.empty: preco_atual = history['Close'].iloc[-1]
              else: return None
 
-        # Tenta pegar a categoria brasileira
         setor = CATEGORIAS_BR.get(ticker, None)
-        
-        # Se não tiver na lista, usa o padrão do Yahoo
         if not setor:
             info = ativo.info
             setor_gringo = info.get('sector', 'Outros')
-            if setor_gringo == "Real Estate": setor = "Imobiliário (Geral)"
-            elif setor_gringo == "Financial Services": setor = "Papel (Geral)"
+            if setor_gringo == "Real Estate": setor = "Imobiliário"
+            elif setor_gringo == "Financial Services": setor = "Papel"
             else: setor = "Outros"
 
         historico = ativo.history(period="1y")
@@ -171,30 +180,48 @@ def adicionar_ativo():
     current_user_id = get_jwt_identity()
     data = request.get_json()
     
-    if not data or not data.get('ticker'): return jsonify({"msg": "Ticker é obrigatório"}), 400
+    ticker_input = data.get('ticker', '').upper().strip()
+    if not ticker_input: return jsonify({"msg": "Ticker obrigatório"}), 400
 
-    novo_ticker = data.get('ticker').upper()
     try: quantidade = int(data.get('quantity', 1))
     except: quantidade = 1
-    
-    existente = Asset.query.filter_by(user_id=current_user_id, ticker=novo_ticker).first()
-    
+
+    # 1. Prioridade: Carteira
+    existente = Asset.query.filter_by(user_id=current_user_id, ticker=ticker_input).first()
     if existente:
         nova_quantidade = existente.quantity + quantidade
         if nova_quantidade <= 0:
             db.session.delete(existente)
-            msg = f"{novo_ticker} removido!"
+            msg = f"{ticker_input} removido!"
         else:
             existente.quantity = nova_quantidade
-            msg = f"Saldo de {novo_ticker} atualizado!"
-    else:
-        if quantidade < 0: return jsonify({"msg": "Você não tem esse ativo!"}), 400
-        novo_ativo = Asset(ticker=novo_ticker, quantity=quantidade, user_id=current_user_id)
-        db.session.add(novo_ativo)
-        msg = f"{novo_ticker} adicionado!"
-        
+            msg = f"Saldo de {ticker_input} atualizado!"
+        db.session.commit()
+        return jsonify({"msg": msg}), 200
+
+    # 2. Prioridade: Yahoo (Busca Inteligente Filtrada)
+    ticker_final = ticker_input
+    dados = obter_dados_fii(ticker_final)
+
+    if not dados:
+        ticker_final = ticker_input + "11"
+        dados = obter_dados_fii(ticker_final)
+    
+    if not dados:
+        # AQUI ESTÁ A MÁGICA ATUALIZADA
+        sugestao = buscar_ticker_correto(ticker_input)
+        if sugestao:
+            ticker_final = sugestao
+            dados = obter_dados_fii(ticker_final)
+
+    if not dados:
+        return jsonify({"msg": f"Não encontramos o ativo '{ticker_input}' na B3."}), 404
+
+    novo_ativo = Asset(ticker=ticker_final, quantity=quantidade, user_id=current_user_id)
+    db.session.add(novo_ativo)
     db.session.commit()
-    return jsonify({"msg": msg}), 201
+    
+    return jsonify({"msg": f"{ticker_final} adicionado com sucesso!"}), 201
 
 @app.route('/dashboard', methods=['GET'])
 @jwt_required()
@@ -208,15 +235,22 @@ def dashboard():
     
     for ativo_banco in ativos_db:
         dados_mercado = obter_dados_fii(ativo_banco.ticker)
-        if dados_mercado:
-            valor_total = dados_mercado['preco'] * ativo_banco.quantity
-            total_patrimonio += valor_total
-            dados_completos = {
-                **dados_mercado, 
-                "quantidade": ativo_banco.quantity,
-                "valor_total": round(valor_total, 2)
+        
+        if not dados_mercado:
+            dados_mercado = {
+                "ticker": ativo_banco.ticker, "preco": 0.0, "dy": 0.0,
+                "numero_magico": 0, "setor": "Indisponível"
             }
-            dados_atualizados.append(dados_completos)
+            
+        valor_total = dados_mercado['preco'] * ativo_banco.quantity
+        total_patrimonio += valor_total
+        
+        dados_completos = {
+            **dados_mercado, 
+            "quantidade": ativo_banco.quantity,
+            "valor_total": round(valor_total, 2)
+        }
+        dados_atualizados.append(dados_completos)
             
     return jsonify({
         "usuario": user.username,
